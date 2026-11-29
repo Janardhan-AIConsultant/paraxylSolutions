@@ -1,0 +1,25 @@
+services:
+  - type: keyvalue
+    name: paraxyl-redis
+    plan: free
+    ipAllowList: []
+
+  - type: web
+    name: paraxyl-chatbot-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-4-hydrogen
+      - key: CACHE_TTL_SECONDS
+        value: "3600"
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: paraxyl-redis
+          property: connectionString

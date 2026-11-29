@@ -1,0 +1,113 @@
+name: Paraxyl AI & Web CI Pipeline
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  unit-tests-and-build:
+    name: Unit Tests, Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Node dependencies & verify TypeScript + Vite build
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Run Python unit tests (Redis cache + Guardrail suite)
+        run: |
+          PYTHONPATH=backend python3 -m unittest discover -s tests/unit -p "test_*.py" -v
+
+  deepeval-gate:
+    name: DeepEval LLM Quality Gate
+    needs: unit-tests-and-build
+    if: ${{ secrets.GEMINI_API_KEY != '' }}
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      REDIS_URL: redis://localhost:6379/0
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend & DeepEval dependencies
+        run: |
+          pip install -r backend/requirements.txt -r evals/requirements-ci.txt
+      - name: Execute DeepEval suite
+        run: |
+          pytest evals/deepeval/test_paraxyl_deepeval.py -v
+
+  promptfoo-eval:
+    name: Promptfoo Prompt & Red-Team Eval
+    needs: unit-tests-and-build
+    if: ${{ secrets.GEMINI_API_KEY != '' }}
+    runs-on: ubuntu-latest
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Promptfoo evaluation
+        run: |
+          npx --yes promptfoo@latest eval -c evals/promptfoo/promptfooconfig.yaml --output evals/reports/promptfoo-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: promptfoo-report
+          path: evals/reports/promptfoo-results.json
+
+  giskard-scan:
+    name: Giskard LLM Vulnerability Scan
+    needs: unit-tests-and-build
+    if: ${{ secrets.GEMINI_API_KEY != '' }}
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      REDIS_URL: redis://localhost:6379/0
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend & Giskard dependencies
+        run: |
+          pip install -r backend/requirements.txt -r evals/requirements-ci.txt
+      - name: Run Giskard scan
+        run: |
+          python evals/giskard/scan_paraxyl.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: giskard-scan-report
+          path: evals/reports/giskard_report.html

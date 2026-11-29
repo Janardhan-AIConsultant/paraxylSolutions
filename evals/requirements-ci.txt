@@ -1,0 +1,4 @@
+deepeval>=2.1.0
+giskard[llm]>=2.16.0
+pytest>=8.3.0
+pytest-asyncio>=0.24.0
